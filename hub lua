@@ -1,6 +1,5 @@
---// Run a Panaderia! - Freezer Auto-Grab & Bandit Defense Fix //--
+--// Run a Panaderia! - Console-Verified Hook-Free Hub //--
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CoreGui = game:GetService("CoreGui")
 local VirtualUser = game:GetService("VirtualUser")
 
@@ -248,14 +247,6 @@ local function clickBtnOnce(btn, cdSec)
 			fired = true
 		end
 	end
-	if not fired then
-		pcall(function()
-			if btn.MouseButton1Click then
-				btn.MouseButton1Click:Fire()
-				fired = true
-			end
-		end)
-	end
 	if fired then
 		markUsed(btn)
 		return true
@@ -275,27 +266,44 @@ local function findBakery()
 	return nil
 end
 
+local function isUnboughtOrEmptySlot(inst)
+	local cur = inst
+	while cur and cur ~= workspace do
+		local n = cur.Name:lower()
+		if n:find("unbought", 1, true)
+			or n:find("locked", 1, true)
+			or n:find("empty", 1, true)
+			or n:find("placeholder", 1, true)
+			or n:find("buy", 1, true)
+		then
+			return true
+		end
+		if cur:GetAttribute("Purchased") == false or cur:GetAttribute("Owned") == false or cur:GetAttribute("Unlocked") == false then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+-- Verified FreezerGui.MainFrame.ScrollingFrame.<Item>.GetButton & QuantityLabel check
 local function tryFreezerGuiGrab()
 	local freezerGui = pgui:FindFirstChild("FreezerGui")
-	if not freezerGui then return nil end
-	local active = freezerGui.Enabled
-	if not active then
-		for _, child in ipairs(freezerGui:GetChildren()) do
-			if (child:IsA("Frame") or child:IsA("ScrollingFrame") or child:IsA("CanvasGroup")) and child.Visible then
-				active = true
-				break
-			end
-		end
-	end
-	if not active then return nil end
+	if not freezerGui or not freezerGui.Enabled then return nil end
+	local mainFrame = freezerGui:FindFirstChild("MainFrame")
+	local scroll = mainFrame and mainFrame:FindFirstChild("ScrollingFrame")
+	if not scroll then return nil end
 
-	for _, btn in ipairs(freezerGui:GetDescendants()) do
-		if btn:IsA("GuiButton") and btn.Visible and not promptCoolingDown(btn, 1.5) then
-			local info = (btn.Name .. " " .. getButtonLabelText(btn)):upper()
-			if info:find("GET", 1, true) or info:find("TAKE", 1, true) or info:find("GRAB", 1, true) or info:find("CLAIM", 1, true) then
-				if clickBtnOnce(btn, 1.5) then
-					return getButtonLabelText(btn) ~= "" and getButtonLabelText(btn) or btn.Name
-				end
+	for _, slot in ipairs(scroll:GetChildren()) do
+		local qLbl = slot:FindFirstChild("QuantityLabel")
+		local qText = (qLbl and qLbl:IsA("TextLabel") and qLbl.Text or ""):upper()
+		local outOfStock = (qText == "" or qText:find("OUT OF STOCK", 1, true))
+		local getBtn = slot:FindFirstChild("GetButton")
+		if not outOfStock and getBtn and getBtn:IsA("GuiButton") and getBtn.Visible and not promptCoolingDown(getBtn, 1.5) then
+			local itemLbl = slot:FindFirstChild("ItemName")
+			local itemName = (itemLbl and itemLbl:IsA("TextLabel") and itemLbl.Text ~= "" and itemLbl.Text) or slot.Name
+			if clickBtnOnce(getBtn, 1.5) then
+				return tostring(itemName)
 			end
 		end
 	end
@@ -344,7 +352,7 @@ local function runSingleStep()
 	local bakery = findBakery()
 	local held = getHeldTool()
 
-	-- 1. Bandit defense first when enabled & bandits exist
+	-- 1. Bandit defense
 	if CFG.AutoDefendBandits then
 		local char = plr.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -373,7 +381,6 @@ local function runSingleStep()
 					return
 				end
 
-				-- Equip weapon/tool if nothing equipped
 				if not held and bp then
 					local chosen = nil
 					for _, t in ipairs(bp:GetChildren()) do
@@ -450,13 +457,17 @@ local function runSingleStep()
 		local bestShelfPrompt = nil
 		local bestShelfDist = 9999
 		for _, d in ipairs(bakery:GetDescendants()) do
-			if d:IsA("ProximityPrompt") and d.Enabled and not promptCoolingDown(d, 2.0) then
+			if d:IsA("ProximityPrompt") and d.Enabled and not promptCoolingDown(d, 2.0) and not isUnboughtOrEmptySlot(d) then
 				local pLow = (d.Parent and d.Parent:GetFullName() or ""):lower()
 				local aLow = (d.ActionText or ""):lower()
 				local oLow = (d.ObjectText or ""):lower()
-				if pLow:find("shelf", 1, true) or pLow:find("bag", 1, true) or aLow:find("bread", 1, true) or aLow:find("bag", 1, true) or oLow:find("bag", 1, true) then
-					local dist = getDist(getInstPos(d.Parent))
-					if dist < bestShelfDist then
+				local isBag = pLow:find("bag", 1, true) or aLow:find("bag", 1, true) or oLow:find("bag", 1, true)
+				local isPlacedShelf = (pLow:find("display", 1, true) or pLow:find("shelf", 1, true) or aLow:find("bread", 1, true))
+					and not aLow:find("buy", 1, true)
+				if isBag or isPlacedShelf then
+					local pos = getInstPos(d.Parent)
+					local dist = getDist(pos)
+					if dist <= 16 and dist < bestShelfDist then
 						bestShelfDist = dist
 						bestShelfPrompt = d
 					end
@@ -485,7 +496,7 @@ local function runSingleStep()
 			local bestDist = 9999
 
 			for _, p in ipairs(furniture:GetDescendants()) do
-				if p:IsA("ProximityPrompt") and p.Enabled and not promptCoolingDown(p, 2.0) then
+				if p:IsA("ProximityPrompt") and p.Enabled and not promptCoolingDown(p, 2.0) and not isUnboughtOrEmptySlot(p) then
 					local pathLow = (p.Parent and p.Parent:GetFullName() or ""):lower()
 					local actLow = (p.ActionText or ""):lower()
 					local isStation = pathLow:find("prep", 1, true)
@@ -666,7 +677,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -90, 1, 0)
 title.Position = UDim2.fromOffset(12, 0)
 title.BackgroundTransparency = 1
-title.Text = "RUN A PANADERIA! | FREEZER & BANDIT HUB"
+title.Text = "RUN A PANADERIA! | VERIFIED HUB"
 title.TextColor3 = Color3.fromRGB(255, 232, 196)
 title.TextSize = 12
 title.Font = Enum.Font.GothamBold
@@ -765,4 +776,4 @@ task.spawn(function()
 	end
 end)
 
-print("[PANADERIA HUB] Freezer & bandit fix loaded.")
+print("[PANADERIA HUB] Console-verified hub loaded.")

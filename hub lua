@@ -1,7 +1,8 @@
---// Run a Panaderia! - Evolved Hook-Free Hub (Freezer, Bake, Display/Bag, Customers & Safe Pacing) //--
+--// Run a Panaderia! - Prep Steps & Freezer Grab Fix (Hook-Free) //--
 local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
 local VirtualUser = game:GetService("VirtualUser")
+local GuiService = game:GetService("GuiService")
 
 local plr = Players.LocalPlayer
 local pgui = plr:WaitForChild("PlayerGui")
@@ -20,8 +21,8 @@ getgenv().PanaderiaConfig = getgenv().PanaderiaConfig or {
 	AutoClaimRewards = false,
 	SafePacing = true,
 	AntiAfk = true,
-	MinDelay = 0.55,
-	MaxDelay = 1.00,
+	MinDelay = 0.50,
+	MaxDelay = 0.90,
 }
 local CFG = getgenv().PanaderiaConfig
 
@@ -41,17 +42,17 @@ st.cooldowns = st.cooldowns or {}
 
 local function safeWait(minD, maxD)
 	if not CFG.SafePacing then
-		return task.wait(minD or 0.45)
+		return task.wait(minD or 0.40)
 	end
-	local lo = math.max(0.45, tonumber(minD) or tonumber(CFG.MinDelay) or 0.55)
-	local hi = math.max(lo + 0.20, tonumber(maxD) or tonumber(CFG.MaxDelay) or 1.00)
+	local lo = math.max(0.40, tonumber(minD) or tonumber(CFG.MinDelay) or 0.50)
+	local hi = math.max(lo + 0.15, tonumber(maxD) or tonumber(CFG.MaxDelay) or 0.90)
 	return task.wait(lo + math.random() * (hi - lo))
 end
 
 local function isCooling(key, sec)
 	local t = st.cooldowns[key]
 	if not t then return false end
-	return (os.clock() - t) < (sec or 2.2)
+	return (os.clock() - t) < (sec or 1.4)
 end
 
 local function markDone(key)
@@ -70,15 +71,20 @@ local function getHeldTool()
 	return nil
 end
 
-local function hasBackpackTool(keywords)
+local function hasAnyPrepOrBreadTool()
+	local char = plr.Character
 	local bp = plr:FindFirstChild("Backpack")
-	if not bp then return nil end
-	for _, item in ipairs(bp:GetChildren()) do
-		if item:IsA("Tool") then
-			local low = item.Name:lower()
-			for _, kw in ipairs(keywords) do
-				if low:find(kw, 1, true) then
-					return item
+	local keys = { "prep", "dough", "pandesal", "kalihim", "kababayan", "putok", "ube", "loaf", "donut", "ensaymada", "bread" }
+	for _, container in ipairs({ char, bp }) do
+		if container then
+			for _, item in ipairs(container:GetChildren()) do
+				if item:IsA("Tool") then
+					local low = item.Name:lower()
+					for _, k in ipairs(keys) do
+						if low:find(k, 1, true) then
+							return item
+						end
+					end
 				end
 			end
 		end
@@ -88,8 +94,8 @@ end
 
 local function equipKeywords(keywords)
 	local char = plr.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not char or not hum then return false end
+	local bp = plr:FindFirstChild("Backpack")
+	if not char or not bp then return false end
 
 	local held = getHeldTool()
 	if held then
@@ -101,16 +107,18 @@ local function equipKeywords(keywords)
 		end
 	end
 
-	local target = hasBackpackTool(keywords)
-	if target then
-		pcall(function()
-			hum:UnequipTools()
-		end)
-		task.wait(0.20)
-		pcall(function()
-			target.Parent = char
-		end)
-		return true
+	for _, item in ipairs(bp:GetChildren()) do
+		if item:IsA("Tool") then
+			local low = item.Name:lower()
+			for _, kw in ipairs(keywords) do
+				if low:find(kw, 1, true) then
+					pcall(function()
+						item.Parent = char
+					end)
+					return true
+				end
+			end
+		end
 	end
 	return false
 end
@@ -169,18 +177,39 @@ local function moveToward(pos, reachDist)
 	end
 end
 
+local function readBtnText(btn)
+	local list = {}
+	if btn:IsA("TextButton") and btn.Text and btn.Text ~= "" then
+		table.insert(list, btn.Text)
+	end
+	for _, d in ipairs(btn:GetDescendants()) do
+		if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
+			table.insert(list, d.Text)
+		end
+	end
+	if #list == 0 and btn.Parent then
+		for _, sib in ipairs(btn.Parent:GetChildren()) do
+			if sib:IsA("TextLabel") and sib.Text and sib.Text ~= "" then
+				table.insert(list, sib.Text)
+			end
+		end
+	end
+	return table.concat(list, " ")
+end
+
 local function pressGuiButton(btn, cdSec)
 	if not btn or not btn:IsA("GuiButton") or not btn.Visible then
 		return false
 	end
-	if isCooling(btn, cdSec or 1.5) then
+	if isCooling(btn, cdSec or 0.9) then
 		return false
 	end
 
 	local triggered = false
+
 	if type(firesignal) == "function" then
 		for _, sigName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down", "MouseButton1Up" }) do
-			local ok = pcall(function()
+			pcall(function()
 				if btn[sigName] then
 					firesignal(btn[sigName])
 					triggered = true
@@ -202,6 +231,19 @@ local function pressGuiButton(btn, cdSec)
 		end
 	end
 
+	-- Screen center / button center tap fallback for mobile/touch UIs
+	pcall(function()
+		local absPos = btn.AbsolutePosition
+		local absSize = btn.AbsoluteSize
+		if absPos and absSize and absSize.X > 0 and absSize.Y > 0 then
+			local cx = absPos.X + absSize.X * 0.5
+			local cy = absPos.Y + absSize.Y * 0.5
+			GuiService.SelectedObject = btn
+			VirtualUser:ClickButton1(Vector2.new(cx, cy))
+			triggered = true
+		end
+	end)
+
 	if triggered then
 		markDone(btn)
 		return true
@@ -209,36 +251,16 @@ local function pressGuiButton(btn, cdSec)
 	return false
 end
 
-local function readBtnText(btn)
-	local list = {}
-	if btn:IsA("TextButton") and btn.Text and btn.Text ~= "" then
-		table.insert(list, btn.Text)
-	end
-	for _, d in ipairs(btn:GetDescendants()) do
-		if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
-			table.insert(list, d.Text)
-		end
-	end
-	if #list == 0 and btn.Parent then
-		for _, sib in ipairs(btn.Parent:GetChildren()) do
-			if sib:IsA("TextLabel") and sib.Text and sib.Text ~= "" then
-				table.insert(list, sib.Text)
-			end
-		end
-	end
-	return table.concat(list, " ")
-end
-
 local function firePrompt(prompt, cdSec, maxDistOverride)
 	if not prompt or not prompt:IsA("ProximityPrompt") or not prompt.Enabled then
 		return false
 	end
-	if isCooling(prompt, cdSec or 2.2) then
+	if isCooling(prompt, cdSec or 1.2) then
 		return false
 	end
 
 	local pos = getInstPos(prompt.Parent)
-	local allowedDist = maxDistOverride or math.max(tonumber(prompt.MaxActivationDistance) or 10, 10)
+	local allowedDist = maxDistOverride or math.max(tonumber(prompt.MaxActivationDistance) or 10, 11)
 	if pos and getDist(pos) > allowedDist then
 		moveToward(pos, math.max(4, allowedDist - 2))
 		return false
@@ -289,19 +311,28 @@ local function isShelfPlacementSlot(inst)
 	return false
 end
 
--- Freezer Grab: clicks GET on any in-stock item in FreezerGui
 local function tryGrabFreezer()
 	local fGui = pgui:FindFirstChild("FreezerGui")
-	if not fGui or not fGui.Enabled then return nil end
+	if not fGui then return nil end
+	local open = fGui.Enabled
+	if not open then
+		for _, child in ipairs(fGui:GetChildren()) do
+			if (child:IsA("Frame") or child:IsA("ScrollingFrame") or child:IsA("CanvasGroup")) and child.Visible then
+				open = true
+				break
+			end
+		end
+	end
+	if not open then return nil end
 
 	for _, d in ipairs(fGui:GetDescendants()) do
-		if d:IsA("GuiButton") and d.Visible and not isCooling(d, 1.5) then
+		if d:IsA("GuiButton") and d.Visible and not isCooling(d, 0.9) then
 			local combined = (d.Name .. " " .. readBtnText(d)):upper()
 			local parentBlock = d.Parent
 			local blockText = parentBlock and readBtnText(parentBlock):upper() or ""
 			local noStock = blockText:find("OUT OF STOCK", 1, true) or blockText:find("STOCK: 0", 1, true)
 			if not noStock and (combined:find("GET", 1, true) or combined:find("TAKE", 1, true) or combined:find("GRAB", 1, true)) then
-				if pressGuiButton(d, 1.5) then
+				if pressGuiButton(d, 0.9) then
 					return readBtnText(d) ~= "" and readBtnText(d) or d.Name
 				end
 			end
@@ -310,93 +341,36 @@ local function tryGrabFreezer()
 	return nil
 end
 
-local function isBanditModel(m, char)
-	if not m or not m:IsA("Model") or m == char or Players:GetPlayerFromCharacter(m) then
-		return false
-	end
-	local n = m.Name:lower()
-	if n:find("bandit", 1, true)
-		or n:find("thief", 1, true)
-		or n:find("robber", 1, true)
-		or n:find("raider", 1, true)
-		or n:find("outlaw", 1, true)
-		or n:find("enemy", 1, true)
-	then
-		return true
-	end
-	local role = tostring(m:GetAttribute("Role") or m:GetAttribute("Type") or m:GetAttribute("EnemyType") or ""):lower()
-	return role:find("bandit", 1, true) or role:find("enemy", 1, true)
-end
+local function isBakeStepPrompt(p)
+	local pathLow = (p.Parent and p.Parent:GetFullName() or ""):lower()
+	local actLow = (p.ActionText or ""):lower()
+	local isShelfItem = pathLow:find("shelf", 1, true) or actLow:find("shelf", 1, true)
+	if isShelfItem then return false end
 
-local function getModelPart(m)
-	for _, name in ipairs({ "HumanoidRootPart", "UpperTorso", "Torso", "Head" }) do
-		local p = m:FindFirstChild(name)
-		if p and p:IsA("BasePart") then return p end
-	end
-	if m.PrimaryPart and m.PrimaryPart:IsA("BasePart") then return m.PrimaryPart end
-	return m:FindFirstChildWhichIsA("BasePart", true)
+	return pathLow:find("prep", 1, true)
+		or pathLow:find("oven", 1, true)
+		or pathLow:find("stove", 1, true)
+		or pathLow:find("donut", 1, true)
+		or actLow:find("flatten", 1, true)
+		or actLow:find("filling", 1, true)
+		or actLow:find("add", 1, true)
+		or actLow:find("roll", 1, true)
+		or actLow:find("cut", 1, true)
+		or actLow:find("shape", 1, true)
+		or actLow:find("knead", 1, true)
+		or actLow:find("bake", 1, true)
+		or actLow:find("take", 1, true)
+		or actLow:find("dough", 1, true)
+		or actLow:find("ingredient", 1, true)
+		or actLow:find("place", 1, true)
 end
 
 local function runStep()
 	local bakery = findOwnedBakery()
 	local held = getHeldTool()
+	local hasPrepOrBread = hasAnyPrepOrBreadTool()
 
-	-- 1. Bandit Defense
-	if CFG.AutoDefendBandits then
-		local char = plr.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		local bp = plr:FindFirstChild("Backpack")
-		if char and hrp then
-			local targetPart, targetModel, bestD = nil, nil, 120
-			for _, m in ipairs(workspace:GetDescendants()) do
-				if isBanditModel(m, char) then
-					local hum = m:FindFirstChildOfClass("Humanoid")
-					local root = getModelPart(m)
-					if root and (not hum or hum.Health > 0) then
-						local d = (root.Position - hrp.Position).Magnitude
-						if d < bestD then
-							bestD = d
-							targetPart = root
-							targetModel = m
-						end
-					end
-				end
-			end
-
-			if targetPart and targetModel then
-				if bestD > 8 then
-					moveToward(targetPart.Position, 6)
-					st.status = string.format("Moving to %s (%.0fm)", targetModel.Name, bestD)
-					return
-				end
-				if not held and bp then
-					for _, t in ipairs(bp:GetChildren()) do
-						if t:IsA("Tool") then
-							pcall(function() t.Parent = char end)
-							held = t
-							break
-						end
-					end
-				end
-				pcall(function()
-					hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(targetPart.Position.X, hrp.Position.Y, targetPart.Position.Z))
-				end)
-				for _, t in ipairs(char:GetChildren()) do
-					if t:IsA("Tool") then
-						pcall(function() t:Activate() end)
-					end
-				end
-				pcall(function() VirtualUser:ClickButton1(Vector2.new()) end)
-				if not isCooling("bandit_swing", 0.55) then
-					markDone("bandit_swing")
-				end
-				st.status = "Defending: " .. targetModel.Name
-				return
-			end
-		end
-	end
-
-	-- 2. Open Bakery Lever
+	-- 1. Open Bakery Lever
 	if CFG.AutoOpenBakery and bakery then
 		local lever = bakery:FindFirstChild("Lever")
 		if lever then
@@ -411,13 +385,13 @@ local function runStep()
 		end
 	end
 
-	-- 3. Cash Register
+	-- 2. Cash Register
 	if CFG.AutoRegister then
 		local regGui = pgui:FindFirstChild("CashRegisterGui")
 		if regGui and regGui.Enabled then
 			for _, bName in ipairs({ "50PesoButton", "20PesoButton", "10PesoButton", "5PesoButton", "1PesoButton" }) do
 				local b = regGui:FindFirstChild(bName, true)
-				if b and pressGuiButton(b, 1.2) then
+				if b and pressGuiButton(b, 1.0) then
 					st.status = "Register: " .. bName
 					return
 				end
@@ -425,43 +399,10 @@ local function runStep()
 		end
 	end
 
-	-- 4. Shelf & Paper Bag (Display / LoafDisplay / Bag prompts & Bag tool equip)
-	if CFG.AutoStockAndBag then
-		equipKeywords({ "bag", "paper" })
-		local searchRoot = bakery or workspace
-		local bestPrompt, bestDist = nil, 9999
-
-		for _, p in ipairs(searchRoot:GetDescendants()) do
-			if p:IsA("ProximityPrompt") and p.Enabled and not isCooling(p, 2.0) and not isShelfPlacementSlot(p) then
-				local pathLow = (p.Parent and p.Parent:GetFullName() or ""):lower()
-				local actLow = (p.ActionText or ""):lower()
-				local objLow = (p.ObjectText or ""):lower()
-				local match = pathLow:find("display", 1, true)
-					or pathLow:find("bag", 1, true)
-					or actLow:find("bag", 1, true)
-					or actLow:find("display", 1, true)
-					or actLow:find("stock", 1, true)
-					or actLow:find("put", 1, true)
-					or objLow:find("bag", 1, true)
-				if match then
-					local d = getDist(getInstPos(p.Parent))
-					if d <= 20 and d < bestDist then
-						bestDist = d
-						bestPrompt = p
-					end
-				end
-			end
-		end
-
-		if bestPrompt and firePrompt(bestPrompt, 2.0, 16) then
-			st.status = "Display/Bag: " .. (bestPrompt.ActionText ~= "" and bestPrompt.ActionText or bestPrompt.Name)
-			return
-		end
-	end
-
-	-- 5. Freezer + Prep + Bake Cycle (excludes shelf placement slots)
+	-- 3. Prep + Bake Cycle
 	if CFG.AutoBakeCycle then
-		if not held then
+		-- Try clicking GET if FreezerGui is open and we're not already holding prep/bread
+		if not hasPrepOrBread then
 			local grabbed = tryGrabFreezer()
 			if grabbed then
 				st.status = "Freezer GET: " .. tostring(grabbed):sub(1, 26)
@@ -474,24 +415,8 @@ local function runStep()
 			local bestPrompt, bestDist = nil, 9999
 
 			for _, p in ipairs(furniture:GetDescendants()) do
-				if p:IsA("ProximityPrompt") and p.Enabled and not isCooling(p, 2.0) and not isShelfPlacementSlot(p) then
-					local pathLow = (p.Parent and p.Parent:GetFullName() or ""):lower()
-					local actLow = (p.ActionText or ""):lower()
-					local isShelfItem = pathLow:find("shelf", 1, true) or actLow:find("shelf", 1, true)
-					local isBake = (not isShelfItem) and (
-						pathLow:find("prep", 1, true)
-						or pathLow:find("oven", 1, true)
-						or pathLow:find("stove", 1, true)
-						or pathLow:find("donut", 1, true)
-						or actLow:find("roll", 1, true)
-						or actLow:find("cut", 1, true)
-						or actLow:find("flatten", 1, true)
-						or actLow:find("bake", 1, true)
-						or actLow:find("take", 1, true)
-						or actLow:find("dough", 1, true)
-						or actLow:find("ingredient", 1, true)
-					)
-					if isBake then
+				if p:IsA("ProximityPrompt") and p.Enabled and not isCooling(p, 1.1) and not isShelfPlacementSlot(p) then
+					if isBakeStepPrompt(p) then
 						local d = getDist(getInstPos(p.Parent))
 						if d < bestDist then
 							bestDist = d
@@ -503,16 +428,16 @@ local function runStep()
 
 			if bestPrompt then
 				local act = (bestPrompt.ActionText or ""):lower()
-				if act:find("roll", 1, true) or act:find("cut", 1, true) or act:find("flatten", 1, true) then
+				if act:find("flatten", 1, true) or act:find("roll", 1, true) or act:find("cut", 1, true) then
 					equipKeywords({ "pin", "rolling" })
 				elseif act:find("ingredient", 1, true) or act:find("dough", 1, true) then
 					equipKeywords({ "prep", "dough", "pandesal", "kalihim", "kababayan", "putok", "ube" })
 				end
-				if firePrompt(bestPrompt, 2.0, 14) then
+				if firePrompt(bestPrompt, 1.1, 14) then
 					st.status = "Bake/Prep: " .. (bestPrompt.ActionText ~= "" and bestPrompt.ActionText or bestPrompt.Name)
 					return
 				end
-			elseif not held then
+			elseif not hasPrepOrBread and not held then
 				local freezer = bakery:FindFirstChild("Freezer")
 				if freezer then
 					for _, p in ipairs(freezer:GetDescendants()) do
@@ -528,7 +453,37 @@ local function runStep()
 		end
 	end
 
-	-- 6. Customer Serving
+	-- 4. Shelf & Paper Bag
+	if CFG.AutoStockAndBag and bakery then
+		equipKeywords({ "bag", "paper" })
+		local bestPrompt, bestDist = nil, 9999
+		for _, p in ipairs(bakery:GetDescendants()) do
+			if p:IsA("ProximityPrompt") and p.Enabled and not isCooling(p, 1.5) and not isShelfPlacementSlot(p) then
+				local pathLow = (p.Parent and p.Parent:GetFullName() or ""):lower()
+				local actLow = (p.ActionText or ""):lower()
+				local objLow = (p.ObjectText or ""):lower()
+				local match = pathLow:find("display", 1, true)
+					or pathLow:find("bag", 1, true)
+					or actLow:find("bag", 1, true)
+					or actLow:find("display", 1, true)
+					or actLow:find("stock", 1, true)
+					or objLow:find("bag", 1, true)
+				if match then
+					local d = getDist(getInstPos(p.Parent))
+					if d <= 20 and d < bestDist then
+						bestDist = d
+						bestPrompt = p
+					end
+				end
+			end
+		end
+		if bestPrompt and firePrompt(bestPrompt, 1.5, 16) then
+			st.status = "Display/Bag: " .. (bestPrompt.ActionText ~= "" and bestPrompt.ActionText or bestPrompt.Name)
+			return
+		end
+	end
+
+	-- 5. Customer Serving
 	if CFG.AutoServeCustomers then
 		equipKeywords({ "pandesal", "kalihim", "kababayan", "putok", "ube", "loaf", "donut", "bag", "paper" })
 		local roots = {}
@@ -538,7 +493,7 @@ local function runStep()
 		local bestCust, bestCustDist = nil, 9999
 		for _, r in ipairs(roots) do
 			for _, p in ipairs(r:GetDescendants()) do
-				if p:IsA("ProximityPrompt") and p.Enabled and not isCooling(p, 1.8) then
+				if p:IsA("ProximityPrompt") and p.Enabled and not isCooling(p, 1.4) then
 					local info = ((p.ActionText or "") .. " " .. (p.ObjectText or "") .. " " .. (p.Parent and p.Parent.Name or "")):lower()
 					if info:find("serve", 1, true)
 						or info:find("customer", 1, true)
@@ -557,14 +512,14 @@ local function runStep()
 			end
 		end
 
-		if bestCust and firePrompt(bestCust, 1.8, 16) then
+		if bestCust and firePrompt(bestCust, 1.4, 16) then
 			st.served += 1
 			st.status = "Served: " .. (bestCust.ActionText ~= "" and bestCust.ActionText or bestCust.Name)
 			return
 		end
 	end
 
-	-- 7. Delivery Claiming
+	-- 6. Delivery Claiming
 	if CFG.AutoOrderAndDeliver then
 		for _, p in ipairs(workspace:GetDescendants()) do
 			if p:IsA("ProximityPrompt") and p.Enabled and not isCooling(p, 2.5) then
@@ -573,6 +528,53 @@ local function runStep()
 					if firePrompt(p, 2.5, 16) then
 						st.status = "Claimed delivery"
 						return
+					end
+				end
+			end
+		end
+	end
+
+	-- 7. Bandit Defense
+	if CFG.AutoDefendBandits then
+		local char = plr.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local bp = plr:FindFirstChild("Backpack")
+		if char and hrp then
+			for _, m in ipairs(workspace:GetDescendants()) do
+				if m:IsA("Model") and m ~= char and not Players:GetPlayerFromCharacter(m) then
+					local n = m.Name:lower()
+					if n:find("bandit", 1, true) or n:find("thief", 1, true) or n:find("robber", 1, true) or n:find("enemy", 1, true) then
+						local hum = m:FindFirstChildOfClass("Humanoid")
+						local root = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart")
+						if root and (not hum or hum.Health > 0) then
+							local d = (root.Position - hrp.Position).Magnitude
+							if d > 8 then
+								moveToward(root.Position, 6)
+								st.status = string.format("Moving to %s", m.Name)
+								return
+							end
+							if not held and bp then
+								for _, t in ipairs(bp:GetChildren()) do
+									if t:IsA("Tool") then
+										pcall(function() t.Parent = char end)
+										break
+									end
+								end
+							end
+							pcall(function()
+								hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(root.Position.X, hrp.Position.Y, root.Position.Z))
+							end)
+							for _, t in ipairs(char:GetChildren()) do
+								if t:IsA("Tool") then
+									pcall(function() t:Activate() end)
+								end
+							end
+							if not isCooling("bandit_hit", 0.55) then
+								markDone("bandit_hit")
+							end
+							st.status = "Defending: " .. m.Name
+							return
+						end
 					end
 				end
 			end
@@ -672,7 +674,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -90, 1, 0)
 title.Position = UDim2.fromOffset(12, 0)
 title.BackgroundTransparency = 1
-title.Text = "RUN A PANADERIA! | EVOLVED HUB"
+title.Text = "RUN A PANADERIA! | PREP & FREEZER FIX"
 title.TextColor3 = Color3.fromRGB(255, 232, 196)
 title.TextSize = 12
 title.Font = Enum.Font.GothamBold
@@ -771,4 +773,4 @@ task.spawn(function()
 	end
 end)
 
-print("[PANADERIA HUB] Evolved hub loaded.")
+print("[PANADERIA HUB] Prep & freezer fix loaded.")

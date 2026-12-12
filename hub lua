@@ -1,4 +1,4 @@
---// Run a Panaderia! - Hook-Free Hub w/ Auto Walk / TP & Safe Pacing //--
+--// Run a Panaderia! - Hook-Free Hub w/ Owned Bakery Filter, Auto Walk / TP & Safe Pacing //--
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CoreGui = game:GetService("CoreGui")
@@ -152,16 +152,87 @@ local function triggerPrompt(prompt)
 	return false
 end
 
-local function findBakery()
-	local plots = workspace:FindFirstChild("Plots")
-	if not plots then return nil end
-	for _, plot in ipairs(plots:GetChildren()) do
-		local bakery = plot:FindFirstChild("Bakery")
-		if bakery then
-			return bakery
+local function checkOwnerMatch(inst)
+	if not inst then return nil end
+	local keys = { "Owner", "OwnerUserId", "OwnerId", "UserId", "PlayerId", "Player", "PlayerName", "OwnerName" }
+	for _, k in ipairs(keys) do
+		local v = inst:GetAttribute(k)
+		if v ~= nil then
+			if typeof(v) == "Instance" and v:IsA("Player") then
+				return v == plr
+			elseif type(v) == "number" then
+				return v == plr.UserId
+			elseif type(v) == "string" and v ~= "" then
+				local low = v:lower()
+				if low == plr.Name:lower() or low == plr.DisplayName:lower() or v == tostring(plr.UserId) then
+					return true
+				end
+				-- If it looks like another player's name/id, treat as not ours
+				for _, other in ipairs(Players:GetPlayers()) do
+					if other ~= plr and (low == other.Name:lower() or low == other.DisplayName:lower() or v == tostring(other.UserId)) then
+						return false
+					end
+				end
+			end
 		end
 	end
 	return nil
+end
+
+local function findBakery()
+	local plots = workspace:FindFirstChild("Plots")
+	if not plots then return nil end
+
+	local fallbackBakery = nil
+	local pNameLow = plr.Name:lower()
+	local dNameLow = plr.DisplayName:lower()
+
+	for _, plot in ipairs(plots:GetChildren()) do
+		local bakery = plot:FindFirstChild("Bakery")
+		if bakery then
+			local ownMatch = checkOwnerMatch(plot)
+			if ownMatch == nil then
+				ownMatch = checkOwnerMatch(bakery)
+			end
+			if ownMatch == true then
+				return bakery
+			end
+
+			-- Check signs / labels inside plot or bakery for player name / display name
+			local foundPlayerLabel = false
+			local foundOtherPlayerLabel = false
+			for _, desc in ipairs(plot:GetDescendants()) do
+				if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+					local txt = (desc.Text or ""):lower()
+					if txt ~= "" then
+						if txt:find(pNameLow, 1, true) or (#dNameLow > 0 and txt:find(dNameLow, 1, true)) then
+							foundPlayerLabel = true
+							break
+						end
+						for _, other in ipairs(Players:GetPlayers()) do
+							if other ~= plr then
+								local oLow = other.Name:lower()
+								local odLow = other.DisplayName:lower()
+								if (#oLow > 0 and txt:find(oLow, 1, true)) or (#odLow > 0 and txt:find(odLow, 1, true)) then
+									foundOtherPlayerLabel = true
+								end
+							end
+						end
+					end
+				end
+			end
+
+			if foundPlayerLabel then
+				return bakery
+			end
+
+			if ownMatch ~= false and not foundOtherPlayerLabel and not fallbackBakery then
+				fallbackBakery = bakery
+			end
+		end
+	end
+
+	return fallbackBakery
 end
 
 -- 1. Prep & Bake
@@ -169,7 +240,7 @@ local function stepBakeCycle()
 	if not CFG.AutoBakeCycle then return end
 	local bakery = findBakery()
 	if not bakery then
-		st.status = "Waiting for Bakery..."
+		st.status = "Waiting for owned Bakery..."
 		return
 	end
 
@@ -467,7 +538,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -90, 1, 0)
 title.Position = UDim2.fromOffset(12, 0)
 title.BackgroundTransparency = 1
-title.Text = "RUN A PANADERIA! | MOVE + SAFE HUB"
+title.Text = "RUN A PANADERIA! | OWNED PLOT HUB"
 title.TextColor3 = Color3.fromRGB(255, 232, 196)
 title.TextSize = 12
 title.Font = Enum.Font.GothamBold
@@ -565,4 +636,4 @@ task.spawn(function()
 	end
 end)
 
-print("[PANADERIA HUB] Move + safe hub loaded.")
+print("[PANADERIA HUB] Owned plot hub loaded.")

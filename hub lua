@@ -1,0 +1,573 @@
+--// Run a Panaderia! - All-in-One Hook-Free Hub //--
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+local VirtualUser = game:GetService("VirtualUser")
+
+local plr = Players.LocalPlayer
+local pgui = plr:WaitForChild("PlayerGui")
+
+getgenv().PanaderiaConfig = getgenv().PanaderiaConfig or {
+	AutoBakeCycle = false,
+	AutoStockAndBag = false,
+	AutoRegister = false,
+	AutoClaimRewards = false,
+	AutoOrderAndDeliver = false,
+	AutoServeCustomers = false,
+	AutoDefendBandits = false,
+	OrderItemName = "Pandesal Prep",
+	OrderAmount = 5,
+	AntiAfk = true,
+	PromptDelay = 0.25,
+}
+local CFG = getgenv().PanaderiaConfig
+
+local st = getgenv().__PanaderiaState or {
+	token = 0,
+	status = "Idle",
+	actions = 0,
+	claimed = 0,
+	served = 0,
+	orders = 0,
+}
+getgenv().__PanaderiaState = st
+st.token = (st.token or 0) + 1
+local myToken = st.token
+
+local function getRemotesFolder()
+	return ReplicatedStorage:FindFirstChild("Remotes")
+end
+
+local function getRemote(name)
+	local rs = getRemotesFolder()
+	if rs then
+		local found = rs:FindFirstChild(name, true)
+		if found then return found end
+	end
+	return ReplicatedStorage:FindFirstChild(name, true)
+end
+
+local function clickBtn(btn)
+	if not btn or not btn:IsA("GuiButton") or not btn.Visible then
+		return false
+	end
+	local fired = false
+	if type(getconnections) == "function" then
+		for _, conn in ipairs(getconnections(btn.Activated)) do
+			pcall(function() conn:Fire() end)
+			fired = true
+		end
+		for _, conn in ipairs(getconnections(btn.MouseButton1Click)) do
+			pcall(function() conn:Fire() end)
+			fired = true
+		end
+	end
+	return fired
+end
+
+local function triggerPrompt(prompt)
+	if not prompt or not prompt:IsA("ProximityPrompt") or not prompt.Enabled then
+		return false
+	end
+	if type(fireproximityprompt) == "function" then
+		local ok = pcall(function()
+			fireproximityprompt(prompt)
+		end)
+		if ok then
+			st.actions += 1
+			return true
+		end
+	end
+	return false
+end
+
+local function getInstPos(inst)
+	if not inst then return nil end
+	if inst:IsA("BasePart") then return inst.Position end
+	if inst:IsA("Model") then return inst:GetPivot().Position end
+	local part = inst:FindFirstChildWhichIsA("BasePart", true)
+	return part and part.Position or nil
+end
+
+local function nearPos(pos, maxDist)
+	local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	if not hrp or not pos then return true end
+	return (pos - hrp.Position).Magnitude <= (maxDist or 30)
+end
+
+local function findBakery()
+	local plots = workspace:FindFirstChild("Plots")
+	if not plots then return nil end
+	for _, plot in ipairs(plots:GetChildren()) do
+		local bakery = plot:FindFirstChild("Bakery")
+		if bakery then
+			return bakery
+		end
+	end
+	return nil
+end
+
+-- 1. Prep & Bake
+local function stepBakeCycle()
+	if not CFG.AutoBakeCycle then return end
+	local bakery = findBakery()
+	if not bakery then
+		st.status = "Waiting for Bakery plot..."
+		return
+	end
+
+	local furniture = bakery:FindFirstChild("PlacedFurniture")
+	if furniture then
+		for _, item in ipairs(furniture:GetDescendants()) do
+			if not CFG.AutoBakeCycle then return end
+			if item:IsA("ProximityPrompt") and item.Enabled then
+				local act = (item.ActionText or ""):lower()
+				if act:find("take", 1, true) or act:find("bake", 1, true) or act:find("cook", 1, true) or act:find("finish", 1, true) then
+					if nearPos(getInstPos(item.Parent), 28) and triggerPrompt(item) then
+						st.status = "Station: " .. (item.ActionText ~= "" and item.ActionText or item.Name)
+						return
+					end
+				end
+			end
+		end
+
+		local prepTable = furniture:FindFirstChild("PrepTable")
+		if prepTable then
+			for _, p in ipairs(prepTable:GetDescendants()) do
+				if not CFG.AutoBakeCycle then return end
+				if p:IsA("ProximityPrompt") and p.Enabled then
+					if nearPos(getInstPos(p.Parent), 28) and triggerPrompt(p) then
+						st.status = "Prep: " .. (p.ActionText ~= "" and p.ActionText or p.Name)
+						return
+					end
+				end
+			end
+		end
+	end
+
+	st.status = "Baking idle (move closer or prep)"
+end
+
+-- 2. Stock Display Shelf & Refill Paper Bags
+local function stepStockAndBag()
+	if not CFG.AutoStockAndBag then return end
+	local bakery = findBakery()
+	if not bakery then return end
+
+	local shelf = bakery:FindFirstChild("DisplayShelf")
+	if shelf then
+		for _, p in ipairs(shelf:GetDescendants()) do
+			if not CFG.AutoStockAndBag then return end
+			if p:IsA("ProximityPrompt") and p.Enabled then
+				if nearPos(getInstPos(p.Parent), 30) and triggerPrompt(p) then
+					st.status = "Shelf/Bag: " .. (p.ActionText ~= "" and p.ActionText or p.Name)
+					return
+				end
+			end
+		end
+	end
+end
+
+-- 3. Cash Register
+local function stepRegister()
+	if not CFG.AutoRegister then return end
+	local regGui = pgui:FindFirstChild("CashRegisterGui")
+	if not regGui or not regGui.Enabled then return end
+	for _, btnName in ipairs({ "50PesoButton", "20PesoButton", "10PesoButton", "5PesoButton", "1PesoButton" }) do
+		if not CFG.AutoRegister then return end
+		local b = regGui:FindFirstChild(btnName, true)
+		if b and clickBtn(b) then
+			st.actions += 1
+			st.status = "Tapped " .. btnName
+			return
+		end
+	end
+end
+
+-- 4. Rewards & Codes
+local function stepClaimRewards()
+	if not CFG.AutoClaimRewards then return end
+	local claimedNow = false
+	for _, guiName in ipairs({ "DailyRewardsGui", "DailyQuestGui", "CodesGui", "GroupRewardsGui" }) do
+		if not CFG.AutoClaimRewards then return end
+		local g = pgui:FindFirstChild(guiName)
+		if g then
+			for _, d in ipairs(g:GetDescendants()) do
+				if not CFG.AutoClaimRewards then return end
+				if d:IsA("GuiButton") and d.Visible then
+					local n = d.Name:lower()
+					local txt = (d:IsA("TextButton") and d.Text or ""):lower()
+					if n:find("claim", 1, true) or txt:find("claim", 1, true) then
+						if clickBtn(d) then
+							claimedNow = true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local dailyClaim = getRemote("DailyRewardClaim")
+	if dailyClaim and dailyClaim:IsA("RemoteFunction") then
+		pcall(function() dailyClaim:InvokeServer() end)
+	end
+
+	if claimedNow then
+		st.claimed += 1
+		st.status = "Claimed rewards"
+	end
+end
+
+-- 5. Grocery Ordering, Delivery Claiming & Freezer Stock
+local function stepOrderAndDeliver()
+	if not CFG.AutoOrderAndDeliver then return end
+	local didWork = false
+
+	-- Claim any ready delivery prompts / buttons
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if not CFG.AutoOrderAndDeliver then return end
+		if d:IsA("ProximityPrompt") and d.Enabled then
+			local info = ((d.ActionText or "") .. " " .. (d.ObjectText or "") .. " " .. (d.Parent and d.Parent.Name or "")):lower()
+			if info:find("deliver", 1, true) or info:find("parcel", 1, true) or info:find("claim", 1, true) or info:find("box", 1, true) then
+				if nearPos(getInstPos(d.Parent), 45) and triggerPrompt(d) then
+					didWork = true
+					st.status = "Claimed delivery prompt"
+				end
+			end
+		end
+	end
+
+	for _, sg in ipairs(pgui:GetChildren()) do
+		if not CFG.AutoOrderAndDeliver then return end
+		if sg:IsA("ScreenGui") then
+			for _, b in ipairs(sg:GetDescendants()) do
+				if not CFG.AutoOrderAndDeliver then return end
+				if b:IsA("GuiButton") and b.Visible then
+					local n = b.Name:lower()
+					local txt = (b:IsA("TextButton") and b.Text or ""):lower()
+					if (n:find("claim", 1, true) or txt:find("claim", 1, true)) and not n:find("daily", 1, true) then
+						if clickBtn(b) then
+							didWork = true
+							st.status = "Claimed delivery UI"
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- Grocery remote / order button if GroceryGui is open
+	local gBuy = getRemote("GroceryBuy")
+	local groceryGui = pgui:FindFirstChild("GroceryGui")
+	if groceryGui and groceryGui.Enabled then
+		for _, b in ipairs(groceryGui:GetDescendants()) do
+			if not CFG.AutoOrderAndDeliver then return end
+			if b:IsA("GuiButton") and b.Visible then
+				local txt = (b:IsA("TextButton") and b.Text or ""):lower()
+				if b.Name:lower():find("order", 1, true) or txt:find("order", 1, true) or txt:find("buy", 1, true) then
+					if clickBtn(b) then
+						didWork = true
+						st.orders += 1
+						st.status = "Ordered via GroceryGui"
+						break
+					end
+				end
+			end
+		end
+	elseif gBuy and gBuy:IsA("RemoteEvent") then
+		pcall(function()
+			gBuy:FireServer(CFG.OrderItemName, tonumber(CFG.OrderAmount) or 5)
+		end)
+	elseif gBuy and gBuy:IsA("RemoteFunction") then
+		pcall(function()
+			gBuy:InvokeServer(CFG.OrderItemName, tonumber(CFG.OrderAmount) or 5)
+		end)
+	end
+
+	if didWork then
+		st.actions += 1
+	end
+end
+
+-- 6. Customer Serving
+local function stepServeCustomers()
+	if not CFG.AutoServeCustomers then return end
+	local servedNow = false
+
+	-- Customer prompts near player/counter
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if not CFG.AutoServeCustomers then return end
+		if d:IsA("ProximityPrompt") and d.Enabled then
+			local info = ((d.ActionText or "") .. " " .. (d.ObjectText or "") .. " " .. (d.Parent and d.Parent.Name or "")):lower()
+			if info:find("serve", 1, true) or info:find("customer", 1, true) or info:find("order", 1, true) or info:find("give", 1, true) then
+				if nearPos(getInstPos(d.Parent), 32) and triggerPrompt(d) then
+					servedNow = true
+					st.status = "Served customer prompt"
+				end
+			end
+		end
+	end
+
+	-- Serve/give buttons on visible customer GUIs
+	for _, sg in ipairs(pgui:GetChildren()) do
+		if not CFG.AutoServeCustomers then return end
+		if sg:IsA("ScreenGui") and sg.Enabled then
+			local nameLow = sg.Name:lower()
+			if nameLow:find("customer", 1, true) or nameLow:find("order", 1, true) or nameLow:find("serve", 1, true) then
+				for _, b in ipairs(sg:GetDescendants()) do
+					if not CFG.AutoServeCustomers then return end
+					if b:IsA("GuiButton") and b.Visible then
+						local bLow = b.Name:lower()
+						local tLow = (b:IsA("TextButton") and b.Text or ""):lower()
+						if bLow:find("serve", 1, true) or bLow:find("give", 1, true) or tLow:find("serve", 1, true) or tLow:find("give", 1, true) then
+							if clickBtn(b) then
+								servedNow = true
+								st.status = "Served customer UI"
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if servedNow then
+		st.served += 1
+		st.actions += 1
+	end
+end
+
+-- 7. Night Bandit Defense
+local function stepDefendBandits()
+	if not CFG.AutoDefendBandits then return end
+	local char = plr.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+
+	-- Equip weapon/tool if available in Backpack during bandit encounters
+	local bp = plr:FindFirstChild("Backpack")
+	local hasToolEquipped = false
+	for _, c in ipairs(char:GetChildren()) do
+		if c:IsA("Tool") then
+			hasToolEquipped = true
+			break
+		end
+	end
+
+	local targetPart = nil
+	local bestDist = 75
+	for _, m in ipairs(workspace:GetDescendants()) do
+		if m:IsA("Model") and m ~= char then
+			local mName = m.Name:lower()
+			if mName:find("bandit", 1, true) or mName:find("thief", 1, true) or mName:find("robber", 1, true) or mName:find("enemy", 1, true) then
+				local hum = m:FindFirstChildOfClass("Humanoid")
+				local root = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart")
+				if root and (not hum or hum.Health > 0) then
+					local dist = (root.Position - hrp.Position).Magnitude
+					if dist < bestDist then
+						bestDist = dist
+						targetPart = root
+					end
+				end
+			end
+		end
+	end
+
+	if targetPart then
+		if not hasToolEquipped and bp then
+			for _, t in ipairs(bp:GetChildren()) do
+				if t:IsA("Tool") then
+					local tName = t.Name:lower()
+					if tName:find("wand", 1, true) or tName:find("bat", 1, true) or tName:find("stick", 1, true) or tName:find("sword", 1, true) or tName:find("pan", 1, true) then
+						pcall(function() t.Parent = char end)
+						break
+					end
+				end
+			end
+		end
+
+		pcall(function()
+			hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(targetPart.Position.X, hrp.Position.Y, targetPart.Position.Z))
+		end)
+
+		for _, c in ipairs(char:GetChildren()) do
+			if c:IsA("Tool") then
+				pcall(function() c:Activate() end)
+			end
+		end
+		pcall(function()
+			VirtualUser:ClickButton1(Vector2.new())
+		end)
+		st.actions += 1
+		st.status = string.format("Defending bandit (%.0fm)", bestDist)
+	end
+end
+
+-- Background Loops
+task.spawn(function()
+	while st.token == myToken do
+		if CFG.AutoBakeCycle then stepBakeCycle() end
+		if CFG.AutoStockAndBag then stepStockAndBag() end
+		if CFG.AutoRegister then stepRegister() end
+		if CFG.AutoServeCustomers then stepServeCustomers() end
+		if CFG.AutoDefendBandits then stepDefendBandits() end
+		task.wait(math.clamp(tonumber(CFG.PromptDelay) or 0.25, 0.12, 1.5))
+	end
+end)
+
+task.spawn(function()
+	while st.token == myToken do
+		if CFG.AutoOrderAndDeliver then
+			stepOrderAndDeliver()
+		end
+		task.wait(1.25)
+	end
+end)
+
+task.spawn(function()
+	while st.token == myToken do
+		if CFG.AutoClaimRewards then
+			stepClaimRewards()
+		end
+		task.wait(5)
+	end
+end)
+
+task.spawn(function()
+	while st.token == myToken do
+		task.wait(180)
+		if CFG.AntiAfk and st.token == myToken then
+			pcall(function()
+				VirtualUser:CaptureController()
+				VirtualUser:ClickButton2(Vector2.new())
+			end)
+		end
+	end
+end)
+
+-- Hub UI
+local oldG = CoreGui:FindFirstChild("PanaderiaHubUI")
+if oldG then oldG:Destroy() end
+local oldPG = pgui:FindFirstChild("PanaderiaHubUI")
+if oldPG then oldPG:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "PanaderiaHubUI"
+gui.ResetOnSpawn = false
+pcall(function() gui.Parent = CoreGui end)
+if not gui.Parent then gui.Parent = pgui end
+
+local pill = Instance.new("TextButton")
+pill.Size = UDim2.fromOffset(162, 36)
+pill.Position = UDim2.new(1, -178, 0.14, 0)
+pill.BackgroundColor3 = Color3.fromRGB(28, 24, 20)
+pill.Text = "PANADERIA HUB [OPEN]"
+pill.TextColor3 = Color3.fromRGB(255, 232, 196)
+pill.TextSize = 11
+pill.Font = Enum.Font.GothamBold
+pill.Active = true
+pill.Draggable = true
+pill.Visible = false
+pill.Parent = gui
+Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 18)
+
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(376, 415)
+main.Position = UDim2.new(0.5, -188, 0.5, -207)
+main.BackgroundColor3 = Color3.fromRGB(20, 18, 16)
+main.BorderSizePixel = 0
+main.Active = true
+main.Draggable = true
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 14)
+
+local top = Instance.new("Frame")
+top.Size = UDim2.new(1, 0, 0, 36)
+top.BackgroundColor3 = Color3.fromRGB(36, 28, 22)
+top.BorderSizePixel = 0
+top.Parent = main
+Instance.new("UICorner", top).CornerRadius = UDim.new(0, 14)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -90, 1, 0)
+title.Position = UDim2.fromOffset(12, 0)
+title.BackgroundTransparency = 1
+title.Text = "RUN A PANADERIA! | ALL-IN-ONE HUB"
+title.TextColor3 = Color3.fromRGB(255, 232, 196)
+title.TextSize = 12
+title.Font = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = top
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.fromOffset(70, 24)
+minBtn.Position = UDim2.new(1, -78, 0, 6)
+minBtn.BackgroundColor3 = Color3.fromRGB(65, 50, 40)
+minBtn.Text = "MINIMIZE"
+minBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+minBtn.TextSize = 10
+minBtn.Font = Enum.Font.GothamBold
+minBtn.Parent = top
+Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 8)
+minBtn.MouseButton1Click:Connect(function() main.Visible = false; pill.Visible = true end)
+pill.MouseButton1Click:Connect(function() pill.Visible = false; main.Visible = true end)
+
+local body = Instance.new("ScrollingFrame")
+body.Size = UDim2.new(1, -14, 1, -44)
+body.Position = UDim2.fromOffset(7, 40)
+body.BackgroundTransparency = 1
+body.BorderSizePixel = 0
+body.ScrollBarThickness = 4
+body.CanvasSize = UDim2.new(0, 0, 0, 0)
+body.AutomaticCanvasSize = Enum.AutomaticSize.Y
+body.Parent = main
+
+local lay = Instance.new("UIListLayout")
+lay.Padding = UDim.new(0, 6)
+lay.SortOrder = Enum.SortOrder.LayoutOrder
+lay.Parent = body
+
+local function addTog(lbl, get, set)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -4, 0, 31)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.Parent = body
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+	local function sync()
+		local on = get()
+		b.Text = string.format("%s: %s", lbl, on and "ON" or "OFF")
+		b.BackgroundColor3 = on and Color3.fromRGB(42, 138, 82) or Color3.fromRGB(46, 42, 38)
+	end
+	sync()
+	b.MouseButton1Click:Connect(function() set(not get()); sync() end)
+end
+
+addTog("AUTO PREP + BAKE", function() return CFG.AutoBakeCycle end, function(v) CFG.AutoBakeCycle = v end)
+addTog("AUTO SHELF + PAPER BAG", function() return CFG.AutoStockAndBag end, function(v) CFG.AutoStockAndBag = v end)
+addTog("AUTO CASH REGISTER", function() return CFG.AutoRegister end, function(v) CFG.AutoRegister = v end)
+addTog("AUTO ORDER + DELIVERY", function() return CFG.AutoOrderAndDeliver end, function(v) CFG.AutoOrderAndDeliver = v end)
+addTog("AUTO SERVE CUSTOMERS", function() return CFG.AutoServeCustomers end, function(v) CFG.AutoServeCustomers = v end)
+addTog("AUTO DEFEND BANDITS", function() return CFG.AutoDefendBandits end, function(v) CFG.AutoDefendBandits = v end)
+addTog("AUTO CLAIM REWARDS", function() return CFG.AutoClaimRewards end, function(v) CFG.AutoClaimRewards = v end)
+addTog("ANTI-AFK", function() return CFG.AntiAfk end, function(v) CFG.AntiAfk = v end)
+
+local sLbl = Instance.new("TextLabel")
+sLbl.Size = UDim2.new(1, -4, 0, 56)
+sLbl.BackgroundColor3 = Color3.fromRGB(30, 26, 22)
+sLbl.TextColor3 = Color3.fromRGB(235, 225, 210)
+sLbl.TextSize = 10
+sLbl.Font = Enum.Font.Gotham
+sLbl.Parent = body
+Instance.new("UICorner", sLbl).CornerRadius = UDim.new(0, 8)
+
+task.spawn(function()
+	while st.token == myToken do
+		sLbl.Text = string.format("Status: %s\nActions: %d | Served: %d | Rewards: %d",
+			tostring(st.status), tonumber(st.actions) or 0, tonumber(st.served) or 0, tonumber(st.claimed) or 0)
+		task.wait(0.35)
+	end
+end)
+
+print("[PANADERIA HUB] All-in-one hub loaded.")
